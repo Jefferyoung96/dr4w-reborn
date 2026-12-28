@@ -1,9 +1,14 @@
 #import "RBWindow.h"
+#import "RBTouchPolicy.h"
 
 @implementation RBWindow
+// Legacy mode remains fully interactive (including SpringBoard).
+@end
 
-/* Kept as a subclass on purpose: this is where per-project window behaviour
-   (touch pass-through, level tweaks, ...) can live without touching anything
-   else.  For now the overlay is fully interactive while it is open. */
-
+@implementation RBTouchThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    BOOL backgroundHit = hit == self || hit == self.drawingCanvas;
+    return RBTouchKeepsOverlayHit(true, backgroundHit) ? hit : nil;
+}
 @end

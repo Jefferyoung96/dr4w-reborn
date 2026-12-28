@@ -67,7 +67,7 @@ static UIImage *RBApplicationIcon(NSString *bundleID) {
     [specifier setProperty:key forKey:@"key"];
     [specifier setProperty:@(value) forKey:@"default"];
     NSString *symbol = @{@"enabled": @RB_PENCIL_SYMBOL, @"homeEnabled": @"house",
-        @"volumeShortcutEnabled": @"speaker.wave.2"}[key];
+        @"volumeShortcutEnabled": @"speaker.wave.2", @"touchSeparationEnabled": @RB_PENCIL_SYMBOL}[key];
     if (symbol) {
         [specifier setProperty:RBSettingsIcon(symbol) forKey:@"iconImage"];
         [specifier setProperty:@YES forKey:@"rbMonochromeIcon"];
@@ -122,7 +122,7 @@ static UIImage *RBApplicationIcon(NSString *bundleID) {
     if (self.rbSpecifiers) return self.rbSpecifiers;
     self.title = @"全局画板";
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@"全局画板"];
-    [group setProperty:@"关闭后，所有 App 中的画板与快捷键均停用。"
+    [group setProperty:@"关闭后，所有 App 中的画板与快捷键均停用。实验笔指分流仅限 App 内；关闭此选项并重新打开画板可恢复原模式。当前画板需先打开一次。"
         forKey:@"footerText"];
     PSSpecifier *launch = [PSSpecifier groupSpecifierWithName:@"唤醒方式"];
     [launch setProperty:@"依次按音量加、音量减，可打开或关闭画板。" forKey:@"footerText"];
@@ -134,7 +134,8 @@ static UIImage *RBApplicationIcon(NSString *bundleID) {
     [apps setProperty:RBSettingsIcon(@"app.badge") forKey:@"iconImage"];
     [apps setProperty:@YES forKey:@"rbMonochromeIcon"];
     [self publishSpecifiers:@[group,
-        [self switchNamed:@"启用画板" key:@"enabled" defaultValue:YES], launch,
+        [self switchNamed:@"启用画板" key:@"enabled" defaultValue:YES],
+        [self switchNamed:@"实验笔指分流" key:@"touchSeparationEnabled" defaultValue:NO], launch,
         [self switchNamed:@"在主屏幕启用" key:@"homeEnabled" defaultValue:YES],
         [self switchNamed:@"音量快捷键" key:@"volumeShortcutEnabled" defaultValue:YES], appGroup, apps]];
     return self.rbSpecifiers;

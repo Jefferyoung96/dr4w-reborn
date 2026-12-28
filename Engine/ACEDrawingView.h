@@ -77,6 +77,12 @@ typedef NS_ENUM(NSUInteger, ACEDrawingMode) {
 @property (nonatomic, strong) UIImage *draggableTextCloseImage;
 @property (nonatomic, strong) UIImage *draggableTextRotateImage;
 
+// In-process Pencil recognizer entry points; no synthetic UIKit events.
+- (void)rbBeginStrokeWithTouch:(UITouch *)touch;
+- (void)rbMoveStrokeWithTouch:(UITouch *)touch;
+- (void)rbEndStrokeWithTouch:(UITouch *)touch;
+- (void)rbCancelStroke;
+
 // get the current drawing
 @property (nonatomic, strong, readonly) UIImage *image;
 @property (nonatomic, strong) UIImage *backgroundImage;

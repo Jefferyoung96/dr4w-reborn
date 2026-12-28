@@ -359,12 +359,17 @@
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event
 {
+    [self rbBeginStrokeWithTouch:[touches anyObject]];
+}
+
+- (void)rbBeginStrokeWithTouch:(UITouch *)touch
+{
+    if (!touch) return;
     if (self.draggableTextView.isEditing && self.drawTool != ACEDrawingToolTypeDraggableText) {
         [self.draggableTextView hideEditingHandles];
     }
     
     // add the first touch
-    UITouch *touch = [touches anyObject];
     previousPoint1 = [touch previousLocationInView:self];
     currentPoint = [touch locationInView:self];
     
@@ -398,8 +403,12 @@
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event
 {
-    // save all the touches in the path
-    UITouch *touch = [touches anyObject];
+    [self rbMoveStrokeWithTouch:[touches anyObject]];
+}
+
+- (void)rbMoveStrokeWithTouch:(UITouch *)touch
+{
+    if (!touch || !self.currentTool) return;
     
     previousPoint2 = previousPoint1;
     previousPoint1 = [touch previousLocationInView:self];
@@ -432,14 +441,19 @@
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event
 {
-    // make sure a point is recorded
-    [self touchesMoved:touches withEvent:event];
+    [self rbEndStrokeWithTouch:[touches anyObject]];
+}
+
+- (void)rbEndStrokeWithTouch:(UITouch *)touch
+{
+    if (!touch || !self.currentTool) return;
+    [self rbMoveStrokeWithTouch:touch];
     
     if ([self.currentTool isKindOfClass:[ACEDrawingDraggableTextTool class]]) {
         if (self.draggableTextView.isEditing) {
             [self.draggableTextView hideEditingHandles];
         } else {
-            CGPoint point = [[touches anyObject] locationInView:self];
+            CGPoint point = [touch locationInView:self];
             [self.currentTool setInitialPoint:point];
             self.draggableTextView = ((ACEDrawingDraggableTextTool *)self.currentTool).labelView;
             
@@ -456,6 +470,16 @@
 {
     // make sure a point is recorded
     [self touchesEnded:touches withEvent:event];
+}
+
+- (void)rbCancelStroke
+{
+    if (!self.currentTool) return;
+    if ([self.currentTool isKindOfClass:[ACEDrawingDraggableTextTool class]]) {
+        self.currentTool = nil; // cancellation must not create a new text editor
+        return;
+    }
+    [self finishDrawing]; // preserve the portion already rendered
 }
 
 - (void)snapCurrentPointToEdges

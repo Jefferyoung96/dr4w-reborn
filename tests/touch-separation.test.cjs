@@ -1,0 +1,76 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const source = f => readFileSync(join(__dirname, '..', f), 'utf8');
+
+test('canvas and root cannot intercept finger hit tests; real controls still do', () => {
+  const s = source('Reborn/RBWindow.m');
+  assert.match(s, /\[super hitTest:point withEvent:event\]/);
+  assert.match(s, /hit == self \|\| hit == self.drawingCanvas/);
+  assert.match(s, /RBTouchKeepsOverlayHit\(true, backgroundHit\) \? hit : nil/);
+  assert.doesNotMatch(s, /allTouches|sendEvent|UIEvent.*type/);
+});
+test('only a visible in-canvas Pencil starts drawing, never an overlay control', () => {
+  const s = source('Reborn/RBPencilGesture.m');
+  assert.match(s, /allowedTouchTypes = @\[@\(UITouchTypePencil\)\]/);
+  assert.match(s, /shouldReceiveTouch:[\s\S]*?canReceivePencil:touch/);
+  assert.match(s, /CGRectContainsPoint\(canvas.bounds/);
+  assert.match(s, /self.view.subviews.lastObject == overlay/);
+  assert.match(s, /touch.type == UITouchTypePencil, inCanvas, control/);
+  assert.match(s, /_pencilContact != nil/);
+  assert.match(s, /self.state = UIGestureRecognizerStateBegan;\s*\[_canvas rbBeginStrokeWithTouch:touch\]/);
+  assert.match(s, /cancelsTouchesInView = YES/);
+  assert.match(s, /delaysTouchesBegan = YES/);
+  assert.match(s, /requiresExclusiveTouchType = NO/);
+});
+test('Pencil continuation is tied to the claimed contact; cancellation resets the engine', () => {
+  const s = source('Reborn/RBPencilGesture.m');
+  for (const phase of ['Moved', 'Ended', 'Cancelled']) {
+    const start = s.indexOf('- (void)touches'+phase);
+    assert.match(s.slice(start,start+500), /containsObject:_pencilContact/);
+  }
+  assert.match(s, /- \(void\)reset[\s\S]*?rbCancelStroke[\s\S]*?_pencilContact = nil/);
+  assert.match(s, /if \(!\[other.allowedTouchTypes containsObject:@\(UITouchTypePencil\)\]\) return NO/);
+  assert.match(s, /other.state == UIGestureRecognizerStateChanged\) return NO/);
+  assert.doesNotMatch(s, /IOHID|sendEvent|performSelector|method_exchangeImplementations/);
+});
+test('same window mode is opt-in, with the original window as fallback', () => {
+  const s = source('Reborn/RBManager.m');
+  assert.match(s, /!RBIsSpringBoard\(\) && RBSettingBool\(@"touchSeparationEnabled", NO\)/);
+  assert.match(s, /\[parent addChildViewController:controller\]/);
+  assert.match(s, /\[parent.view addSubview:controller.view\]/);
+  assert.match(s, /\[controller attachPencilRecognizerToHost:parent.view\]/);
+  assert.match(s, /if \(\[self presentEmbeddedForScene:scene\]\) return;/);
+  assert.match(s, /\[w makeKeyAndVisible\]/);
+  assert.match(s, /candidate == key.*candidate.hidden/);
+  assert.match(s, /parent.presentedViewController/);
+});
+test('dismissal, mode disable, and scene loss detach the recognizer and containment', () => {
+  const s = source('Reborn/RBManager.m');
+  assert.match(s, /\[controller detachPencilRecognizer\]/);
+  assert.match(s, /\[controller.view removeFromSuperview\]/);
+  assert.match(s, /\[controller removeFromParentViewController\]/);
+  assert.match(s, /closeIfSeparationDisabled[\s\S]*?RBSettingBool\(@"touchSeparationEnabled", NO\)/);
+  assert.match(s, /_embeddedHost.windowScene == scene\) \[self dismiss\]/);
+  const c = source('Reborn/RBController.m');
+  assert.match(c, /\[_pencilGesture.view removeGestureRecognizer:_pencilGesture\]/);
+  assert.match(c, /_pencilGesture = nil/);
+});
+test('drawing engine shares native rendering without synthesizing UIKit events', () => {
+  const s = source('Engine/ACEDrawingView.m');
+  for (const [phase, method] of [['Began','Begin'], ['Moved','Move'], ['Ended','End']]) {
+    assert.match(s, new RegExp('touches'+phase+'[\\s\\S]*?rb'+method+'StrokeWithTouch:\\[touches anyObject\\]'));
+  }
+  assert.match(s, /rbCancelStroke[\s\S]*?ACEDrawingDraggableTextTool[\s\S]*?self.currentTool = nil/);
+  assert.match(s, /if \(!touch \|\| !self.currentTool\) return/);
+});
+test('experimental workflow cannot write release, repository or production software source', () => {
+  const s = source('.github/workflows/build.yml');
+  assert.match(s, /branches: \[experimental\/touch-separation\]/);
+  assert.match(s, /contents: read/);
+  assert.match(s, /github.ref == 'refs\/heads\/experimental\/touch-separation'/);
+  assert.match(s, /0\.2\.\$\{GITHUB_RUN_NUMBER\}~experimental/);
+  assert.match(s, /name: Dr4wReborn-touch-separation-deb/);
+  assert.doesNotMatch(s, /gh release create|git push|contents: write/);
+});

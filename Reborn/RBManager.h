@@ -8,6 +8,7 @@ CGRect RBHostBounds(void);
 + (instancetype)shared;
 
 - (BOOL)isShowing;
+- (BOOL)isUsingTouchSeparation;
 - (void)toggle;
 - (void)present;
 - (void)dismiss;

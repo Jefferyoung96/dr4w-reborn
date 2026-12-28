@@ -7,6 +7,8 @@
 #import "RBToolbarLayout.h"
 #import "RBBrushPopover.h"
 #import "RBSettings.h"
+#import "RBWindow.h"
+#import "RBPencilGesture.h"
 
 #import "ACEDrawingView.h"
 #import <QuartzCore/QuartzCore.h>
@@ -19,6 +21,8 @@
 
 @implementation RBController {
     ACEDrawingView *_drawView;
+    RBPencilGesture *_pencilGesture;
+    __weak UIViewController *_ownedPresentation;
     UIView         *_bar;
     UIScrollView   *_barScroll;
     NSArray<UIButton *> *_barButtons;
@@ -37,6 +41,11 @@
 
 #pragma mark - life cycle
 
+- (void)loadView {
+    if (!self.separatesPencilTouches) { [super loadView]; return; }
+    self.view = [[RBTouchThroughView alloc] initWithFrame:CGRectZero];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     _toolbarPosition = RBToolbarPositionForApp(NSBundle.mainBundle.bundleIdentifier);
@@ -53,8 +62,32 @@
     _drawView.draggableTextCloseImage = [UIImage systemImageNamed:@"xmark.circle.fill"];
     _drawView.draggableTextRotateImage = [UIImage systemImageNamed:@"arrow.clockwise.circle.fill"];
     [self.view addSubview:_drawView];
+    if (self.separatesPencilTouches)
+        ((RBTouchThroughView *)self.view).drawingCanvas = _drawView;
 
     [self buildBar];
+}
+
+- (void)attachPencilRecognizerToHost:(UIView *)host {
+    [self detachPencilRecognizer];
+    if (!self.separatesPencilTouches || !host) return;
+    _pencilGesture = [[RBPencilGesture alloc] initWithCanvas:_drawView overlayView:self.view];
+    [host addGestureRecognizer:_pencilGesture];
+}
+
+- (void)detachPencilRecognizer {
+    if (!_pencilGesture) return;
+    _pencilGesture.enabled = NO;
+    [_drawView rbCancelStroke];
+    [_pencilGesture.view removeGestureRecognizer:_pencilGesture];
+    _pencilGesture = nil;
+}
+
+- (void)finishPencilBeforeToolbarAction {
+    if (!_pencilGesture) return;
+    _pencilGesture.enabled = NO;
+    [_drawView rbCancelStroke];
+    _pencilGesture.enabled = YES;
 }
 
 #pragma mark - toolbar
@@ -146,7 +179,10 @@
 }
 
 - (void)dragToolbar:(UIPanGestureRecognizer *)gesture {
-    if (gesture.state == UIGestureRecognizerStateBegan) _dragOrigin = _bar.frame.origin;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self finishPencilBeforeToolbarAction];
+        _dragOrigin = _bar.frame.origin;
+    }
     if (gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged ||
         gesture.state == UIGestureRecognizerStateEnded) {
         CGPoint translation = [gesture translationInView:self.view];
@@ -182,10 +218,12 @@
 #pragma mark - actions
 
 - (void)undoTapped:(UIButton *)sender {
+    [self finishPencilBeforeToolbarAction];
     [_drawView undoLatestStep];
 }
 
 - (void)clearTapped:(UIButton *)sender {
+    [self finishPencilBeforeToolbarAction];
     [_drawView clear];
 }
 
@@ -193,6 +231,21 @@
     [[RBManager shared] dismiss];
 }
 
+
+// Track only a presentation initiated by the drawing controller. UIKit can
+// forward child-controller presentations to the host's root controller.
+- (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)flag
+                   completion:(void (^)(void))completion {
+    _ownedPresentation = viewControllerToPresent;
+    [super presentViewController:viewControllerToPresent animated:flag completion:completion];
+}
+
+- (void)dismissOwnedPresentation {
+    UIViewController *owned = _ownedPresentation;
+    _ownedPresentation = nil;
+    if (owned.presentingViewController)
+        [owned dismissViewControllerAnimated:NO completion:nil];
+}
 
 #pragma mark - settings
 
@@ -206,6 +259,7 @@
 }
 
 - (void)settingsTapped:(UIButton *)sender {
+    [self finishPencilBeforeToolbarAction];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"绘图设置"
                                                                   message:nil
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
@@ -304,6 +358,7 @@
 }
 
 - (void)showBrushFromButton:(UIButton *)sender {
+    [self finishPencilBeforeToolbarAction];
     if (self.presentedViewController) {
         [self.presentedViewController dismissViewControllerAnimated:YES completion:^{
             [self showBrushFromButton:sender];

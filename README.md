@@ -129,3 +129,19 @@ Everything is ordinary Objective-C; rebuild after each edit.
 `Engine/` is [ACEDrawingView](https://github.com/acerbetti/ACEDrawingView) by
 Stefano Acerbetti, MIT licensed — see `NOTICE`.
 The rest of the code is yours to modify.
+
+## Experimental R0.2 touch separation
+
+See [iPad touch-separation device matrix](tests/IPAD-TOUCH-SEPARATION.md).
+The optional **实验笔指分流** setting is disabled by default. In an eligible
+application, the canvas is embedded in the host controller so empty canvas
+areas pass hit testing to the host; a Pencil-only gesture recognizer drives the
+same existing drawing engine. Toolbar and text-label hit targets remain
+interactive. SpringBoard and unsupported windows keep the original overlay.
+No private HID hooks, simulated touches, or extra permissions are added.
+
+The experimental branch publishes only `Dr4wReborn-touch-separation-deb`
+as a workflow artifact, with version `0.2.<run>~experimental`. It never
+updates the stable software source or Releases. Keep the previous DEB before
+installing: both packages share the same package ID. Enable the setting,
+open the drawing panel once, then test pen and finger input on real hardware.

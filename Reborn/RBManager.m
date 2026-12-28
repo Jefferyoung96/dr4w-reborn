@@ -31,7 +31,7 @@ static void RBStartLayoutPolling(void) {
     __block CGRect lastBounds = CGRectNull;
     gLayoutTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
         CGRect host = RBHostBounds();
-        if (CGRectEqualToRect(host, lastBounds)) return;
+        if (CGRectEqualToRect(host, lastBounds) && ![[RBManager shared] isUsingTouchSeparation]) return;
         lastBounds = host;
         [[RBManager shared] layoutForCurrentHost];
     }];
@@ -63,11 +63,15 @@ CGRect RBHostBounds(void) {
 
 @interface RBManager ()
 - (void)toggle;
+- (void)closeIfSeparationDisabled;
+- (void)touchSeparationSceneDidDeactivate:(UIScene *)scene;
 @end
 
 @implementation RBManager {
     RBWindow *_window;
     UIWindow *_previousKey;
+    RBController *_embeddedController;
+    __weak UIWindow *_embeddedHost;
 }
 
 + (instancetype)shared {
@@ -91,7 +95,45 @@ CGRect RBHostBounds(void) {
 }
 
 - (BOOL)isShowing {
-    return _window != nil && !_window.hidden;
+    return _embeddedController != nil || (_window != nil && !_window.hidden);
+}
+
+- (BOOL)isUsingTouchSeparation { return _embeddedController != nil; }
+
+// The Pencil recognizer must live in the same view hierarchy as host controls.
+- (UIWindow *)touchSeparationHostForScene:(UIWindowScene *)scene {
+    NSArray<UIWindow *> *windows = scene ? scene.windows : UIApplication.sharedApplication.windows;
+    UIWindow *key = scene ? scene.keyWindow : UIApplication.sharedApplication.keyWindow;
+    for (UIWindow *candidate in windows) {
+        if (candidate == key && !candidate.hidden && candidate.alpha > 0.01 &&
+            candidate.windowLevel == UIWindowLevelNormal && candidate.rootViewController)
+            return candidate;
+    }
+    // Never guess a host if the user's active window is ambiguous.
+    return nil;
+}
+
+- (BOOL)presentEmbeddedForScene:(UIWindowScene *)scene {
+    UIWindow *host = [self touchSeparationHostForScene:scene];
+    UIViewController *parent = host.rootViewController;
+    // Do not mount over existing native dialogs, sheets, or transition windows.
+    if (!parent || parent.presentedViewController || parent.viewIfLoaded.window != host ||
+        !host || [parent.view isKindOfClass:UIScrollView.class] || CGRectIsEmpty(parent.view.bounds)) return NO;
+
+    RBController *controller = [[RBController alloc] init];
+    controller.separatesPencilTouches = YES;
+    [parent addChildViewController:controller];
+    controller.view.frame = parent.view.bounds;
+    controller.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [parent.view addSubview:controller.view];
+    [controller didMoveToParentViewController:parent];
+    [controller attachPencilRecognizerToHost:parent.view];
+    _embeddedController = controller;
+    _embeddedHost = host;
+    RBDiagnostic(@"present.shown", @"mode=pencil-separation");
+    RBStartLayoutPolling();
+    [[RBFloating shared] hide];
+    return YES;
 }
 
 - (void)present {
@@ -101,9 +143,19 @@ CGRect RBHostBounds(void) {
         return;
     }
     UIWindowScene *scene = [self activeScene];
+    if (!RBIsSpringBoard() && RBSettingBool(@"touchSeparationEnabled", NO)) {
+        UIWindowScene *keyScene = UIApplication.sharedApplication.keyWindow.windowScene;
+        if (keyScene && keyScene.activationState == UISceneActivationStateForegroundActive)
+            scene = keyScene;
+    }
     if (!RBPolicyCanHostWindow(scene != nil, [UIApplication sharedApplication].connectedScenes.count)) {
         RBDiagnostic(@"present.skipped", @"no-active-scene");
         return;
+    }
+
+    if (!RBIsSpringBoard() && RBSettingBool(@"touchSeparationEnabled", NO)) {
+        if ([self presentEmbeddedForScene:scene]) return;
+        RBDiagnostic(@"present.fallback", @"no-eligible-host");
     }
 
     _previousKey = [UIApplication sharedApplication].keyWindow;
@@ -131,6 +183,20 @@ CGRect RBHostBounds(void) {
 }
 
 - (void)dismiss {
+    if (_embeddedController) {
+        RBController *controller = _embeddedController;
+        _embeddedController = nil;
+        _embeddedHost = nil;
+        [controller detachPencilRecognizer];
+        // Close a plugin-owned popover/sheet without dismissing a host-owned one.
+        [controller dismissOwnedPresentation];
+        [controller willMoveToParentViewController:nil];
+        [controller.view removeFromSuperview];
+        [controller removeFromParentViewController];
+        [[RBFloating shared] refreshVisibility];
+        if ([RBPrefs isAppDisabled:[[NSBundle mainBundle] bundleIdentifier]]) RBStopLayoutPolling();
+        return;
+    }
     if (!_window) return;
 
     _window.hidden = YES;
@@ -147,12 +213,31 @@ CGRect RBHostBounds(void) {
     if ([RBPrefs isAppDisabled:[[NSBundle mainBundle] bundleIdentifier]]) RBStopLayoutPolling();
 }
 
+- (void)closeIfSeparationDisabled {
+    if (_embeddedController && !RBSettingBool(@"touchSeparationEnabled", NO)) [self dismiss];
+}
+
+- (void)touchSeparationSceneDidDeactivate:(UIScene *)scene {
+    if (_embeddedController && _embeddedHost.windowScene == scene) [self dismiss];
+}
+
 - (void)toggle {
     if ([self isShowing]) [self dismiss];
     else [self present];
 }
 
 - (void)layoutForCurrentHost {
+    if (_embeddedController) {
+        UIViewController *parent = _embeddedController.parentViewController;
+        if (!_embeddedHost || _embeddedHost.hidden ||
+            parent.viewIfLoaded.window != _embeddedHost ||
+            _embeddedController.view.superview != parent.viewIfLoaded) {
+            [self dismiss];
+        } else {
+            if (!CGRectEqualToRect(_embeddedController.view.frame, parent.view.bounds))
+                _embeddedController.view.frame = parent.view.bounds;
+        }
+    }
     if (_window) _window.frame = RBHostBounds();
     [[RBFloating shared] applyPrefs];
 }
@@ -186,6 +271,7 @@ static void RBBootstrap(void) {
         RBObserveSettings(^{
             gVolumeSequence = (RBVolumeSequence){0};
             if (!RBMayPresent()) [[RBManager shared] dismiss];
+            else [[RBManager shared] closeIfSeparationDisabled];
             BOOL enabled = RBEnabledForBundle([[NSBundle mainBundle] bundleIdentifier]);
             if (enabled && !wasEnabled)
                 [[RBFloating shared] restoreForForeground];
@@ -242,6 +328,8 @@ static void RBBootstrap(void) {
         for (NSNotificationName name in @[UISceneWillDeactivateNotification, UISceneDidDisconnectNotification]) {
             [nc addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
                         usingBlock:^(NSNotification *note) {
+                RBManager *manager = [RBManager shared];
+                [manager touchSeparationSceneDidDeactivate:note.object];
                 [[RBFloating shared] sceneDidDeactivate:note.object];
             }];
         }
