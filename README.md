@@ -145,3 +145,9 @@ as a workflow artifact, with version `0.2.<run>~experimental`. It never
 updates the stable software source or Releases. Keep the previous DEB before
 installing: both packages share the same package ID. Enable the setting,
 open the drawing panel once, then test pen and finger input on real hardware.
+
+R0.2.1 troubleshooting: the handle now shows **分流** (separation active)
+or **传统** (legacy). The gear menu shows the actual routing status and,
+when separation is active, whether a direct contact reached the host view.
+If legacy mode is shown unexpectedly, close host dialogs and select
+**本次尝试笔指分流（清空当前笔迹）** in the gear menu to retry locally.

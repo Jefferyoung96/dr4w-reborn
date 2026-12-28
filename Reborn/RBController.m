@@ -22,6 +22,7 @@
 @implementation RBController {
     ACEDrawingView *_drawView;
     RBPencilGesture *_pencilGesture;
+    RBDirectTouchProbe *_directProbe;
     __weak UIViewController *_ownedPresentation;
     UIView         *_bar;
     UIScrollView   *_barScroll;
@@ -66,6 +67,8 @@
         ((RBTouchThroughView *)self.view).drawingCanvas = _drawView;
 
     [self buildBar];
+    if (self.separatesPencilTouches)
+        ((RBTouchThroughView *)self.view).toolbar = _bar;
 }
 
 - (void)attachPencilRecognizerToHost:(UIView *)host {
@@ -73,9 +76,15 @@
     if (!self.separatesPencilTouches || !host) return;
     _pencilGesture = [[RBPencilGesture alloc] initWithCanvas:_drawView overlayView:self.view];
     [host addGestureRecognizer:_pencilGesture];
+    _directProbe = [[RBDirectTouchProbe alloc] initWithOverlayView:self.view];
+    [host addGestureRecognizer:_directProbe];
 }
 
 - (void)detachPencilRecognizer {
+    if (_directProbe) {
+        [_directProbe.view removeGestureRecognizer:_directProbe];
+        _directProbe = nil;
+    }
     if (!_pencilGesture) return;
     _pencilGesture.enabled = NO;
     [_drawView rbCancelStroke];
@@ -123,6 +132,15 @@
     grip.layer.cornerRadius = 2;
     grip.userInteractionEnabled = NO;
     [_dragHandle addSubview:grip];
+    grip.frame = CGRectMake(12, 11, 20, 4);
+    UILabel *modeLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 19, 44, 18)];
+    modeLabel.text = self.separatesPencilTouches ? @"分流" : @"传统";
+    modeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    modeLabel.textAlignment = NSTextAlignmentCenter;
+    modeLabel.textColor = self.separatesPencilTouches ? UIColor.systemGreenColor : UIColor.secondaryLabelColor;
+    modeLabel.userInteractionEnabled = NO;
+    [_dragHandle addSubview:modeLabel];
+    _dragHandle.accessibilityValue = self.routingStatus ?: modeLabel.text;
     _barPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)];
     [_dragHandle addGestureRecognizer:_barPan];
     [_bar addSubview:_dragHandle];
@@ -260,8 +278,11 @@
 
 - (void)settingsTapped:(UIButton *)sender {
     [self finishPencilBeforeToolbarAction];
+    NSString *status = self.routingStatus ?: @"传统模式";
+    if (self.separatesPencilTouches)
+        status = [status stringByAppendingFormat:@"\n底层手指事件：%@", _directProbe.sawHostFinger ? @"已到达" : @"未观察到"];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"绘图设置"
-                                                                  message:nil
+                                                                  message:status
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
 
     [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"工具：%@", [RBPrefs toolName]]
@@ -277,6 +298,11 @@
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { [self showBallAlpha]; }]];
     if (!RBIsSpringBoard()) {
+        if (!self.separatesPencilTouches)
+            [sheet addAction:[UIAlertAction actionWithTitle:@"本次尝试笔指分流（清空当前笔迹）"
+                style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [[RBManager shared] retryTouchSeparation];
+                }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"本次使用隐藏圆球"
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *a) { [self toggleAppBall]; }]];

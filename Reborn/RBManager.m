@@ -6,6 +6,7 @@
 #import "RBSystemHooks.h"
 #import "RBSettings.h"
 #import "RBDiagnostics.h"
+#import "RBTouchPolicy.h"
 #import <QuartzCore/QuartzCore.h>
 
 #import <notify.h>
@@ -64,6 +65,7 @@ CGRect RBHostBounds(void) {
 @interface RBManager ()
 - (void)toggle;
 - (void)closeIfSeparationDisabled;
+- (void)presentWithTouchSeparation:(BOOL)separation manual:(BOOL)manual;
 - (void)touchSeparationSceneDidDeactivate:(UIScene *)scene;
 @end
 
@@ -72,6 +74,9 @@ CGRect RBHostBounds(void) {
     UIWindow *_previousKey;
     RBController *_embeddedController;
     __weak UIWindow *_embeddedHost;
+    BOOL _manualSeparation;
+    NSString *_separationFailure;
+    NSUInteger _presentationGeneration;
 }
 
 + (instancetype)shared {
@@ -101,27 +106,51 @@ CGRect RBHostBounds(void) {
 - (BOOL)isUsingTouchSeparation { return _embeddedController != nil; }
 
 // The Pencil recognizer must live in the same view hierarchy as host controls.
+- (BOOL)isNormalVisibleHost:(UIWindow *)window {
+    return window && !window.hidden && window.alpha > 0.01 &&
+        window.windowLevel == UIWindowLevelNormal && window.rootViewController != nil;
+}
+
+- (BOOL)isEligibleTouchHost:(UIWindow *)window {
+    if (![self isNormalVisibleHost:window]) return NO;
+    UIViewController *root = window.rootViewController;
+    UIView *view = root.viewIfLoaded;
+    return view && view.window == window && !root.presentedViewController &&
+        !view.hidden && view.alpha > 0.01 && !CGRectIsEmpty(view.bounds) &&
+        ![view isKindOfClass:UIScrollView.class];
+}
+
 - (UIWindow *)touchSeparationHostForScene:(UIWindowScene *)scene {
     NSArray<UIWindow *> *windows = scene ? scene.windows : UIApplication.sharedApplication.windows;
     UIWindow *key = scene ? scene.keyWindow : UIApplication.sharedApplication.keyWindow;
+    // A plugin floating window or transient keyboard may be key. It is never
+    // a drawing host. Fall back only to one unambiguous eligible content window.
+    BOOL normalKey = key && [windows containsObject:key] && [self isNormalVisibleHost:key];
+    BOOL eligibleKey = normalKey && [self isEligibleTouchHost:key];
+    UIWindow *only = nil;
+    unsigned eligibleCount = 0;
     for (UIWindow *candidate in windows) {
-        if (candidate == key && !candidate.hidden && candidate.alpha > 0.01 &&
-            candidate.windowLevel == UIWindowLevelNormal && candidate.rootViewController)
-            return candidate;
+        if ([self isEligibleTouchHost:candidate]) { eligibleCount++; only = candidate; }
     }
-    // Never guess a host if the user's active window is ambiguous.
+    RBTouchHostChoice choice = RBChooseTouchHost(normalKey, eligibleKey, eligibleCount);
+    RBDiagnostic(@"touch.host-selection", [NSString stringWithFormat:
+        @"normalKey=%d eligibleKey=%d eligibleCount=%u choice=%d",
+        normalKey, eligibleKey, eligibleCount, (int)choice]);
+    if (choice == RBTouchHostKey) return key;
+    if (choice == RBTouchHostOnly) return only;
+    _separationFailure = normalKey ? @"当前主窗口不可用（可能有弹窗）" :
+        (eligibleCount > 1 ? @"存在多个候选窗口" : @"没有可用的应用主窗口");
     return nil;
 }
 
 - (BOOL)presentEmbeddedForScene:(UIWindowScene *)scene {
     UIWindow *host = [self touchSeparationHostForScene:scene];
     UIViewController *parent = host.rootViewController;
-    // Do not mount over existing native dialogs, sheets, or transition windows.
-    if (!parent || parent.presentedViewController || parent.viewIfLoaded.window != host ||
-        !host || [parent.view isKindOfClass:UIScrollView.class] || CGRectIsEmpty(parent.view.bounds)) return NO;
+    if (!host || ![self isEligibleTouchHost:host]) return NO;
 
     RBController *controller = [[RBController alloc] init];
     controller.separatesPencilTouches = YES;
+    controller.routingStatus = @"实际模式：笔指分流";
     [parent addChildViewController:controller];
     controller.view.frame = parent.view.bounds;
     controller.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -137,13 +166,21 @@ CGRect RBHostBounds(void) {
 }
 
 - (void)present {
+    [self presentWithTouchSeparation:(!RBIsSpringBoard() && RBSettingBool(@"touchSeparationEnabled", NO)) manual:NO];
+}
+
+- (void)presentWithTouchSeparation:(BOOL)separation manual:(BOOL)manual {
     if ([self isShowing]) return;
+    _presentationGeneration++;
+    _separationFailure = nil;
+    _manualSeparation = manual;
+    separation = separation && !RBIsSpringBoard();
     if (!RBMayPresent()) {
         RBDiagnostic(@"present.skipped", @"policy-or-foreground");
         return;
     }
     UIWindowScene *scene = [self activeScene];
-    if (!RBIsSpringBoard() && RBSettingBool(@"touchSeparationEnabled", NO)) {
+    if (separation) {
         UIWindowScene *keyScene = UIApplication.sharedApplication.keyWindow.windowScene;
         if (keyScene && keyScene.activationState == UISceneActivationStateForegroundActive)
             scene = keyScene;
@@ -153,9 +190,12 @@ CGRect RBHostBounds(void) {
         return;
     }
 
-    if (!RBIsSpringBoard() && RBSettingBool(@"touchSeparationEnabled", NO)) {
+    RBDiagnostic(@"touch.requested", [NSString stringWithFormat:@"requested=%d manual=%d", separation, manual]);
+    if (separation) {
+        // Do not let the floating ball interfere with key-window selection.
+        [[RBFloating shared] hide];
         if ([self presentEmbeddedForScene:scene]) return;
-        RBDiagnostic(@"present.fallback", @"no-eligible-host");
+        RBDiagnostic(@"present.fallback", _separationFailure ?: @"no-eligible-host");
     }
 
     _previousKey = [UIApplication sharedApplication].keyWindow;
@@ -164,7 +204,11 @@ CGRect RBHostBounds(void) {
     if (scene) w.windowScene = scene;
     w.windowLevel = UIWindowLevelAlert + 1000.0;
     w.backgroundColor = [UIColor clearColor];
-    w.rootViewController = [[RBController alloc] init];
+    RBController *controller = [[RBController alloc] init];
+    controller.routingStatus = separation ?
+        [NSString stringWithFormat:@"实际模式：传统（分流失败：%@）", _separationFailure ?: @"主窗口不可用"] :
+        (RBIsSpringBoard() ? @"实际模式：传统（主屏幕）" : @"实际模式：传统（实验开关未生效或未开启）");
+    w.rootViewController = controller;
     w.hidden = NO;
     [w makeKeyAndVisible];
     _window = w;
@@ -183,6 +227,8 @@ CGRect RBHostBounds(void) {
 }
 
 - (void)dismiss {
+    _presentationGeneration++;
+    _manualSeparation = NO;
     if (_embeddedController) {
         RBController *controller = _embeddedController;
         _embeddedController = nil;
@@ -199,6 +245,8 @@ CGRect RBHostBounds(void) {
     }
     if (!_window) return;
 
+    if ([_window.rootViewController isKindOfClass:RBController.class])
+        [(RBController *)_window.rootViewController dismissOwnedPresentation];
     _window.hidden = YES;
     _window.rootViewController = nil;
     _window = nil;
@@ -214,11 +262,23 @@ CGRect RBHostBounds(void) {
 }
 
 - (void)closeIfSeparationDisabled {
-    if (_embeddedController && !RBSettingBool(@"touchSeparationEnabled", NO)) [self dismiss];
+    if (_embeddedController && !_manualSeparation && !RBSettingBool(@"touchSeparationEnabled", NO)) [self dismiss];
 }
 
 - (void)touchSeparationSceneDidDeactivate:(UIScene *)scene {
     if (_embeddedController && _embeddedHost.windowScene == scene) [self dismiss];
+}
+
+- (void)retryTouchSeparation {
+    if (RBIsSpringBoard() || !RBMayPresent()) return;
+    [self dismiss];
+    NSUInteger generation = _presentationGeneration;
+    // Let the previous key window and UIKit action sheet finish dismissing.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (self->_presentationGeneration != generation || [self isShowing] || !RBMayPresent()) return;
+        [self presentWithTouchSeparation:YES manual:YES];
+    });
 }
 
 - (void)toggle {

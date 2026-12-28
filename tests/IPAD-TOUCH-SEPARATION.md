@@ -59,3 +59,23 @@ Turn off 实验笔指分流 in Settings and close/reopen the panel. If Settings 
 SpringBoard crashes, disable the tweak using the existing jailbreak manager,
 then restore the known-good 0.1.2 package and respring. Do not merge the
 experimental workflow into main until the device matrix and CI are green.
+
+## R0.2.1 follow-up: Pencil writes but fingers cannot scroll
+
+The toolbar handle now shows the **actual** mode, not the preference:
+- Green 分流: same-window overlay is active. Try a finger drag on blank Safari
+  content outside the toolbar, then open the gear menu. 底层手指事件：已到达
+  means a direct contact reached the host hierarchy (not proof that scrolling
+  succeeded); 未观察到 means no such contact was observed.
+- Gray 传统: gear menu explains whether the requested mode could not locate a
+  host, or whether it was never requested. Close any Safari modal/keyboard and
+  use 本次尝试笔指分流 to retry directly for this panel session. This clears
+  the current drawing and does not change global preferences.
+- Record the actual mode, probe result, whether a finger draws/does nothing/
+  scrolls, and whether a Pencil stroke activates any host gesture.
+- Host candidates are restricted to eligible normal windows. A non-content
+  key window may fall back to exactly one eligible host; multiple ambiguous
+  candidates still use the visible traditional fallback.
+- Check both sequential and simultaneous input; native gesture recognizer
+  ordering remains hardware-dependent. The direct probe stores one boolean
+  per panel and neither claims nor delays direct touches.

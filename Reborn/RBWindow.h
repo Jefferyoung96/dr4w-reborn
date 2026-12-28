@@ -7,4 +7,5 @@
 // regions never participate in hit testing, regardless of UIEvent contents.
 @interface RBTouchThroughView : UIView
 @property (nonatomic, weak) UIView *drawingCanvas;
+@property (nonatomic, weak) UIView *toolbar;
 @end

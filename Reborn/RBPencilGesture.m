@@ -1,6 +1,7 @@
 #import "RBPencilGesture.h"
 #import "ACEDrawingView.h"
 #import "RBTouchPolicy.h"
+#import "RBDiagnostics.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 
 @interface RBPencilGesture () <UIGestureRecognizerDelegate>
@@ -20,8 +21,9 @@
         self.allowedTouchTypes = @[@(UITouchTypePencil)];
         self.requiresExclusiveTouchType = NO;
         self.cancelsTouchesInView = YES;
-        self.delaysTouchesBegan = YES;
-        self.delaysTouchesEnded = YES;
+        // Recognition begins on Pencil down; do not hold underlying touches.
+        self.delaysTouchesBegan = NO;
+        self.delaysTouchesEnded = NO;
     }
     return self;
 }
@@ -91,7 +93,7 @@
 // Prefer the annotation over competing Pencil gestures, without preventing
 // finger-only recognizers or interrupting a gesture already in progress.
 - (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other {
-    if (![other.allowedTouchTypes containsObject:@(UITouchTypePencil)]) return NO;
+    if (!_pencilContact || ![other.allowedTouchTypes containsObject:@(UITouchTypePencil)]) return NO;
     if (other.state == UIGestureRecognizerStateBegan ||
         other.state == UIGestureRecognizerStateChanged) return NO;
     return [super canPreventGestureRecognizer:other];
@@ -99,4 +101,39 @@
 - (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other {
     return NO;
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return [other.allowedTouchTypes containsObject:@(UITouchTypeDirect)] &&
+        ![other.allowedTouchTypes containsObject:@(UITouchTypePencil)];
+}
+@end
+
+@implementation RBDirectTouchProbe {
+    __weak UIView *_overlay;
+    BOOL _sawHostFinger;
+}
+- (instancetype)initWithOverlayView:(UIView *)overlayView {
+    if ((self = [super initWithTarget:nil action:NULL])) {
+        _overlay = overlayView;
+        self.allowedTouchTypes = @[@(UITouchTypeDirect)];
+        self.requiresExclusiveTouchType = NO;
+        self.cancelsTouchesInView = NO;
+        self.delaysTouchesBegan = NO;
+        self.delaysTouchesEnded = NO;
+    }
+    return self;
+}
+- (BOOL)sawHostFinger { return _sawHostFinger; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UIView *overlay = _overlay;
+    for (UITouch *touch in touches) {
+        if (!_sawHostFinger && overlay && touch.type == UITouchTypeDirect && touch.view &&
+            touch.view != overlay && ![touch.view isDescendantOfView:overlay]) {
+            _sawHostFinger = YES;
+            RBDiagnostic(@"touch.host-direct", @"received=1");
+        }
+    }
+    self.state = UIGestureRecognizerStateFailed;
+}
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
 @end

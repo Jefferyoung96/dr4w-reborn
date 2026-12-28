@@ -11,6 +11,7 @@ CGRect RBHostBounds(void);
 - (BOOL)isUsingTouchSeparation;
 - (void)toggle;
 - (void)present;
+- (void)retryTouchSeparation;
 - (void)dismiss;
 - (void)layoutForCurrentHost;
 
