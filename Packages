@@ -1,0 +1,14 @@
+Package: com.dsh.dr4wreborn
+Name: 全局画板
+Version: 0.1.2
+Architecture: iphoneos-arm64
+Description: 全局画板 —— 任意界面手绘标注，开源可改
+Maintainer: dsh
+Author: dsh
+Section: Tweaks
+Depends: mobilesubstrate | ellekit, preferenceloader, ws.hbang.common (>= 2.0)
+Filename: https://jefferyoung96.github.io/dr4w-reborn/Dr4wReborn_0.1.2_iphoneos-arm64.deb
+Size: 127540
+MD5sum: a822396e3a4602b1bd030a3a8acb7858
+SHA256: e06acf2f9346bd7618a963bffdcf660b8d4c2499ee8d65b1625c135b1033d182
+
