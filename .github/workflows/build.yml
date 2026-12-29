@@ -15,7 +15,9 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/experimental/touch-separation'
-    runs-on: macos-15
+    # Standard Intel host avoids the arm64 runner capacity bottleneck.
+    # clang still cross-compiles the iPhoneOS arm64 and arm64e slices.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -66,6 +68,7 @@ jobs:
           xcrun --sdk iphoneos clang -target arm64e-apple-ios15.0 "${COMMON[@]}" -dynamiclib $SRCS -o Dr4wReborn-arm64e.dylib
           lipo -create Dr4wReborn-arm64.dylib Dr4wReborn-arm64e.dylib -output Dr4wReborn.dylib
           lipo -info Dr4wReborn.dylib
+          lipo -verify_arch arm64 arm64e Dr4wReborn.dylib
 
       - name: Compile Settings bundle (arm64 + arm64e)
         run: |
@@ -75,6 +78,7 @@ jobs:
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 "${COMMON[@]}" Preferences/RBRootListController.m Shared/RBSettingsStore.m -o Prefs-arm64
           xcrun --sdk iphoneos clang -target arm64e-apple-ios15.0 "${COMMON[@]}" Preferences/RBRootListController.m Shared/RBSettingsStore.m -o Prefs-arm64e
           lipo -create Prefs-arm64 Prefs-arm64e -output Dr4wRebornPrefs
+          lipo -verify_arch arm64 arm64e Dr4wRebornPrefs
 
       - name: Verify Cephei dependencies and rootless search paths
         run: |

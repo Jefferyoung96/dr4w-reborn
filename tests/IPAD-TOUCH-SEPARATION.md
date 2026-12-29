@@ -7,7 +7,7 @@
 - The experiment uses the existing package ID and preferences; installing the
   newer DEB replaces the installed tweak, not the GitHub release. They cannot
   be installed side-by-side. Restore 0.1.2 explicitly if needed.
-- Experimental CI builds on macos-15 and uploads an artifact only. It has
+- Experimental CI builds on macos-15-intel (cross-compiling iPhoneOS arm64 + arm64e) and uploads an artifact only. It has
   read-only contents permission, never publishes Releases or gh-pages, and
   runs only on experimental/touch-separation.
 - Install through Sileo, respring, fully close/reopen test apps. In Settings →

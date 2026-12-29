@@ -104,3 +104,12 @@ test('finger probe never claims, cancels or delays direct touches', () => {
   assert.match(c, /_directProbe.sawHostFinger/);
   assert.match(c, /\[_directProbe.view removeGestureRecognizer:_directProbe\]/);
 });
+
+test('Intel hosted runner preserves both iPhoneOS target slices', () => {
+  const s = source('.github/workflows/build.yml');
+  assert.match(s, /runs-on: macos-15-intel/);
+  for (const arch of ['arm64', 'arm64e'])
+    assert.equal((s.match(new RegExp('-target '+arch+'-apple-ios15.0','g')) || []).length, 2);
+  for (const binary of ['Dr4wReborn.dylib', 'Dr4wRebornPrefs'])
+    assert.ok(s.includes('lipo -verify_arch arm64 arm64e '+binary));
+});
